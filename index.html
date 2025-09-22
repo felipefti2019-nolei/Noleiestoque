@@ -108,7 +108,7 @@
                 <form id="productForm" class="form">
                     <div class="field">
                         <label for="prodId">Código de barras</label>
-                        <input id="prodId" name="id" type="text" required placeholder="Ex: 7891234567890">
+                        <input id="prodId" name="id" type="text" required placeholder="Somente números" inputmode="numeric" pattern="\d+" title="Apenas números">
                     </div>
                     <div class="field">
                         <label for="prodName">Nome</label>
@@ -124,11 +124,11 @@
                     <div class="field-inline">
                         <div class="field">
                             <label for="prodQtd">Quantidade</label>
-                            <input id="prodQtd" name="quantidade" type="number" min="0" step="1" value="0" required>
+                            <input id="prodQtd" name="quantidade" type="text" inputmode="numeric" pattern="\d+" placeholder="Somente números" required>
                         </div>
                         <div class="field">
                             <label for="prodValor">Valor de entrada (R$)</label>
-                            <input id="prodValor" name="valor" type="number" min="0" step="0.01" value="0" required>
+                            <input id="prodValor" name="valor" type="text" inputmode="decimal" placeholder="Ex: 10,00" required>
                         </div>
                     </div>
                     <div class="form-actions">
@@ -178,12 +178,15 @@
                             </div>
                             <div class="field">
                                 <label for="movValor">Valor de venda (R$)</label>
-                                <input id="movValor" type="number" min="0" step="0.01" required>
+                                <input id="movValor" type="number" min="0.01" step="0.01" required>
                             </div>
                         </div>
                         <div class="field">
-                            <label for="movObs">Observação</label>
-                            <input id="movObs" type="text" placeholder="Opcional">
+                            <label for="movDest">Destinatário</label>
+                            <select id="movDest" required>
+                                <option value="Laboratorios lamic LTDA" selected>LABORATORIOS LAMIC LTDA</option>
+                                <option value="NOLEI CREATIVE">NOLEI CREATIVE</option>
+                            </select>
                         </div>
                         <div class="form-actions">
                             <button type="submit" class="primary" id="saveMovBtn">Lançar saída</button>

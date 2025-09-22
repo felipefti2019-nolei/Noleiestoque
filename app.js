@@ -1,6 +1,6 @@
 // Simple localStorage-based inventory control for GitHub Pages
 // Data model
-const API_URL = "https://script.google.com/macros/s/AKfycbzTNVixXHqDwjAE0JdKYXoF9ieqjgGj02NkdJnmmuUL1LUXXkbAGCrlmkb93FmIWoX4/exec"; // Apps Script Web App
+const API_URL = "https://script.google.com/macros/s/AKfycbyIgC2KblHYyf69uG4n2QHOOVaWwA1dQRiHLaDfSgGSyqrw8fQj_df9tGWl_WVrxp3-Zw/exec"; // Apps Script Web App
 const API_TOKEN = ""; // opcional: preencha se usar TOKEN no Apps Script
 const STORAGE_KEYS = {
   products: "inv_products_v1",
@@ -33,17 +33,38 @@ async function remoteGetAll(){
     const res = await fetch(`${API_URL}?all=1`);
     if(!res.ok) throw new Error('remote get');
     const json = await res.json();
-    if(json && typeof json === 'object') return json;
+    // Casos aceitos: {products:[],movements:[]} ou [] (produtos) ou string JSON
+    if(Array.isArray(json)){
+      return { products: json, movements: [] };
+    }
+    if(json && typeof json === 'object' && (Array.isArray(json.products) || Array.isArray(json.movements))){
+      return { products: json.products||[], movements: json.movements||[] };
+    }
+    if(typeof json === 'string'){
+      const data = JSON.parse(json);
+      if(Array.isArray(data)) return { products: data, movements: [] };
+      if(data && typeof data==='object') return { products: data.products||[], movements: data.movements||[] };
+    }
   }catch(err){ console.warn('remoteGetAll error', err); }
   return null;
 }
 async function remotePost(key, value){
+  // tenta POST; se a WebApp estiver com GET de teste, faz fallback para ?set=
   try{
     const body = { key, value };
     if(API_TOKEN) body.token = API_TOKEN;
     const res = await fetch(API_URL, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
-    return res.ok;
-  }catch(err){ console.warn('remotePost error', key, err); return false; }
+    if(res.ok) return true;
+    throw new Error('post not ok');
+  }catch(err){
+    console.warn('remotePost error, trying GET fallback', key, err);
+    try{
+      const v = encodeURIComponent(JSON.stringify(value));
+      const url = `${API_URL}?set=${encodeURIComponent(key)}&value=${v}${API_TOKEN?`&token=${encodeURIComponent(API_TOKEN)}`:''}`;
+      const res2 = await fetch(url, { method:'GET' });
+      return res2.ok;
+    }catch(e){ console.warn('remote GET fallback failed', key, e); return false; }
+  }
 }
 function persistAll(){
   save();
@@ -208,15 +229,21 @@ function populateProductSelect(){
 
 function onSubmitProduct(e){
   e.preventDefault();
-  const id = $('#prodId').value.trim();
+  const id = $('#prodId').value.replace(/\D+/g,'').trim();
+  $('#prodId').value = id;
+  if(!/^\d+$/.test(id)) return alert('Código de barras: use apenas números.');
   const name = $('#prodName').value.trim();
   const classe = $('#prodClasse').value.trim();
-  const quantidade = Number($('#prodQtd').value);
-  const value = Number($('#prodValor').value);
+  const quantidadeStr = $('#prodQtd').value.replace(/\D+/g,'');
+  $('#prodQtd').value = quantidadeStr;
+  const quantidade = Number(quantidadeStr);
+  const valorStr = $('#prodValor').value.replace(/[^\d,\.]/g,'').replace(',', '.');
+  $('#prodValor').value = valorStr;
+  const value = Number(valorStr);
 
   if(!id || !name) return alert('Preencha ID e Nome.');
-  if(Number.isNaN(quantidade) || quantidade<0) return alert('Quantidade inválida.');
-  if(Number.isNaN(value) || value<0) return alert('Valor inválido.');
+  if(!Number.isInteger(quantidade) || quantidade<1) return alert('Quantidade deve ser inteiro >= 1.');
+  if(Number.isNaN(value) || value<=0) return alert('Valor de entrada deve ser > 0. Formatos aceitos: 10,00 ou 10.00');
 
   const existingIndex = state.products.findIndex(p=>p.id===id);
   if(existingIndex!==-1) return alert('Já existe um produto com este código.');
@@ -237,11 +264,15 @@ function onSubmitMovement(e){
   const p = state.products.find(x=>x.id===productId);
   if(!p) return alert('Selecione um produto.');
   const type = 'saida';
-  const quantity = Number($('#movQtd').value);
-  const value = Number($('#movValor').value);
-  const obs = $('#movObs').value.trim();
-  if(!quantity || quantity<=0) return alert('Quantidade inválida.');
-  if(value<0 || Number.isNaN(value)) return alert('Valor inválido.');
+  const quantityStr = $('#movQtd').value.replace(/\D+/g,'');
+  $('#movQtd').value = quantityStr;
+  const quantity = Number(quantityStr);
+  const movValorStr = $('#movValor').value.replace(/[^\d,\.]/g,'').replace(',', '.');
+  $('#movValor').value = movValorStr;
+  const value = Number(movValorStr);
+  const obs = ($('#movDest')?.value || '').trim();
+  if(!Number.isInteger(quantity) || quantity<1) return alert('Quantidade deve ser inteiro >= 1.');
+  if(Number.isNaN(value) || value<=0) return alert('Valor de venda deve ser > 0.');
   const currentStock = computeStock(productId);
   if(quantity>currentStock){
     return alert(`Quantidade solicitada maior que estoque. Disponível: ${currentStock}.`);
@@ -422,11 +453,61 @@ function installThemeToggle(){
   });
 }
 
+function installInputGuards(){
+  const allowDigitsOnly = (el)=>{
+    if(!el) return;
+    el.addEventListener('keydown', (e)=>{
+      const allowed = ['Backspace','Delete','ArrowLeft','ArrowRight','Tab','Home','End'];
+      if(e.ctrlKey||e.metaKey) return;
+      if(allowed.includes(e.key)) return;
+      if(!/^\d$/.test(e.key)) e.preventDefault();
+    });
+    el.addEventListener('input', (e)=>{
+      const v = e.target.value.replace(/\D+/g,'');
+      if(v !== e.target.value) e.target.value = v;
+    });
+  };
+  const allowDecimal = (el)=>{
+    if(!el) return;
+    el.addEventListener('keydown', (e)=>{
+      const allowed = ['Backspace','Delete','ArrowLeft','ArrowRight','Tab','Home','End'];
+      if(e.ctrlKey||e.metaKey) return;
+      if(allowed.includes(e.key)) return;
+      if(/^[0-9]$/.test(e.key)) return;
+      if(e.key === ',' || e.key === '.'){
+        // bloqueia segundo separador
+        const val = e.target.value;
+        if(val.includes(',') || val.includes('.')) e.preventDefault();
+        return;
+      }
+      e.preventDefault();
+    });
+    el.addEventListener('input', (e)=>{
+      let v = e.target.value.replace(/[^0-9.,]/g,'');
+      const firstSep = v.search(/[.,]/);
+      if(firstSep !== -1){
+        const intPart = v.slice(0, firstSep).replace(/\D/g,'');
+        const decPart = v.slice(firstSep+1).replace(/\D/g,'');
+        v = intPart + ',' + decPart;
+      } else {
+        v = v.replace(/\D/g,'');
+      }
+      if(v !== e.target.value) e.target.value = v;
+    });
+  };
+
+  allowDigitsOnly(document.getElementById('prodId'));
+  allowDigitsOnly(document.getElementById('prodQtd'));
+  allowDigitsOnly(document.getElementById('movQtd'));
+  allowDecimal(document.getElementById('prodValor'));
+  allowDecimal(document.getElementById('movValor'));
+}
+
 function installClearAll(){
   $('#clearAll').addEventListener('click', ()=>{
     if(!confirm('Tem certeza que deseja apagar TODOS os dados?')) return;
     state.products=[]; state.movements=[];
-    save();
+    persistAll();
     populateProductSelect();
     renderProductsTable();
     renderMovementsDashboard();
@@ -445,6 +526,7 @@ window.addEventListener('DOMContentLoaded', async ()=>{
   installSearch();
   installCSV();
   installClearAll();
+  installInputGuards();
 
   // Forms
   $('#productForm').addEventListener('submit', onSubmitProduct);
@@ -458,9 +540,18 @@ window.addEventListener('DOMContentLoaded', async ()=>{
   // tenta carregar do remoto; se ok, atualiza estado e cache local
   const remote = await remoteGetAll();
   if(remote){
-    if(Array.isArray(remote.products)) state.products = remote.products;
-    if(Array.isArray(remote.movements)) state.movements = remote.movements;
-    save();
+    const hadRemote = (remote.products.length + remote.movements.length) > 0;
+    if(hadRemote){
+      state.products = remote.products;
+      state.movements = remote.movements;
+      save();
+    } else {
+      // Se remoto vazio mas local tem dados, inicializa remoto
+      if(state.products.length || state.movements.length){
+        remotePost('products', state.products);
+        remotePost('movements', state.movements);
+      }
+    }
   }
 
   populateProductSelect();
