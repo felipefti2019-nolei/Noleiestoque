@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Controle de estoque</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <meta name="color-scheme" content="light dark">
+    <meta name="description" content="Sistema simples de controle de entrada e saída de materiais com armazenamento local (localStorage).">
+</head>
+<body>
+    <header class="app-header">
+        <div class="brand">
+            <div class="logo"><img src="images/logo.png" alt="Logo"></div>
+            <div>
+                <h1>Controle de Materiais</h1>
+            
+            </div>
+        </div>
+        <div class="header-actions">
+            <button id="toggleThemeBtn" class="ghost" aria-label="Alternar tema">🌓</button>
+            
+        </div>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="Seções">
+        <button class="tab active" data-tab="dashboard" role="tab" aria-selected="true">Dashboard</button>
+        <button class="tab" data-tab="produtos" role="tab" aria-selected="false">Produtos</button>
+        <button class="tab" data-tab="movimentos" role="tab" aria-selected="false">Movimentos</button>
+        <button class="tab" data-tab="config" role="tab" aria-selected="false">Configurações</button>
+    </nav>
+
+    <main class="container">
+        <!-- DASHBOARD -->
+        <section id="dashboard" class="tab-panel active" role="tabpanel">
+            <div class="panel">
+                <div class="panel-header">
+                    <h2>Resumo</h2>
+                    <div class="panel-actions">
+                        <label for="periodSelect">Período</label>
+                        <select id="periodSelect">
+                            <option value="dia">Dia</option>
+                            <option value="semana">Semana</option>
+                            <option value="mes" selected>Mês</option>
+                            <option value="ano">Ano</option>
+                            <option value="total">Total</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="kpis">
+                    <div class="kpi">
+                        <div class="kpi-title">Produtos cadastrados</div>
+                        <div id="kpiProdutos" class="kpi-value">0</div>
+                    </div>
+                    <div class="kpi">
+                        <div class="kpi-title">Itens em estoque</div>
+                        <div id="kpiEstoque" class="kpi-value">0</div>
+                    </div>
+                    <div class="kpi">
+                        <div class="kpi-title">Entrada (R$)</div>
+                        <div id="kpiEntrada" class="kpi-value">0,00</div>
+                    </div>
+                    <div class="kpi">
+                        <div class="kpi-title">Saída (R$)</div>
+                        <div id="kpiSaida" class="kpi-value">0,00</div>
+                    </div>
+                    <div class="kpi">
+                        <div class="kpi-title">Faturamento (R$)</div>
+                        <div id="kpiFaturamento" class="kpi-value">0,00</div>
+                    </div>
+                    <div class="kpi">
+                        <div class="kpi-title">Lucro (R$) • Margem (%)</div>
+                        <div class="kpi-value"><span id="kpiLucro">0,00</span> • <span id="kpiMargem">0%</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-header">
+                    <h2>Últimos movimentos</h2>
+                </div>
+                <div class="table-wrapper">
+                    <table id="movTable">
+                        <thead>
+                            <tr>
+                                <th>Data</th>
+                                <th>Produto</th>
+                                <th>Código</th>
+                                <th>Classe</th>
+                                <th>Qtd</th>
+                                <th>Valor (R$)</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- PRODUTOS -->
+        <section id="produtos" class="tab-panel" role="tabpanel">
+            <div class="panel">
+                <div class="panel-header">
+                    <h2>Cadastrar produto</h2>
+                </div>
+                <form id="productForm" class="form">
+                    <div class="field">
+                        <label for="prodId">Código de barras</label>
+                        <input id="prodId" name="id" type="text" required placeholder="Ex: 7891234567890">
+                    </div>
+                    <div class="field">
+                        <label for="prodName">Nome</label>
+                        <input id="prodName" name="name" type="text" required placeholder="Ex: Tinta preta 135ml">
+                    </div>
+                    <div class="field">
+                        <label for="prodClasse">Classe</label>
+                        <select id="prodClasse" name="classe" required>
+                            <option value="Outros">Outros</option>
+                            <option value="Tintas impressora">Tintas impressora</option>
+                        </select>
+                    </div>
+                    <div class="field-inline">
+                        <div class="field">
+                            <label for="prodQtd">Quantidade</label>
+                            <input id="prodQtd" name="quantidade" type="number" min="0" step="1" value="0" required>
+                        </div>
+                        <div class="field">
+                            <label for="prodValor">Valor de entrada (R$)</label>
+                            <input id="prodValor" name="valor" type="number" min="0" step="0.01" value="0" required>
+                        </div>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="primary" id="saveProductBtn">Salvar produto</button>
+                        <button type="reset" class="ghost" id="resetProductBtn">Limpar</button>
+                    </div>
+                    <input type="hidden" id="editingProductIndex" value="">
+                </form>
+            </div>
+            <div class="panel">
+                <div class="panel-header">
+                    <h2>Produtos cadastrados</h2>
+                </div>
+                <div class="table-wrapper">
+                    <table id="prodTable">
+                        <thead>
+                            <tr>
+                                <th>Código</th>
+                                <th>Nome</th>
+                                <th>Classe</th>
+                                <th>Estoque</th>
+                                <th>Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- MOVIMENTOS -->
+        <section id="movimentos" class="tab-panel" role="tabpanel">
+            <div class="grid-2">
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Lançar saída</h2>
+                    </div>
+                    <form id="movForm" class="form">
+                        <div class="field">
+                            <label for="movProd">Produto</label>
+                            <select id="movProd" required></select>
+                        </div>
+                        <div class="field-inline">
+                            <div class="field">
+                                <label for="movQtd">Quantidade</label>
+                                <input id="movQtd" type="number" min="1" step="1" required>
+                            </div>
+                            <div class="field">
+                                <label for="movValor">Valor de venda (R$)</label>
+                                <input id="movValor" type="number" min="0" step="0.01" required>
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="movObs">Observação</label>
+                            <input id="movObs" type="text" placeholder="Opcional">
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="primary" id="saveMovBtn">Lançar saída</button>
+                            <button type="reset" class="ghost">Limpar</button>
+                        </div>
+                        <input type="hidden" id="editingMovIndex" value="">
+                    </form>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Histórico de saídas</h2>
+                    </div>
+                    <div class="table-wrapper">
+                        <table id="movTable2">
+                            <thead>
+                                <tr>
+                                    <th>Data</th>
+                                    <th>Produto</th>
+                                    <th>Código</th>
+                                    <th>Classe</th>
+                                    <th>Qtd</th>
+                                    <th>Valor (R$)</th>
+                                    <th>Ações</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- CONFIG -->
+        <section id="config" class="tab-panel" role="tabpanel">
+            <div class="panel">
+                <div class="panel-header">
+                    <h2>Backup e dados</h2>
+                </div>
+                <div class="actions-row">
+                    <button id="exportProducts" class="secondary">Exportar produtos (CSV)</button>
+                    <button id="exportMovements" class="secondary">Exportar movimentos (CSV)</button>
+                </div>
+                <div class="actions-row">
+                    <label class="file-input">
+                        <input id="importProducts" type="file" accept=".csv">
+                        <span>Importar produtos (CSV)</span>
+                    </label>
+                    <label class="file-input">
+                        <input id="importMovements" type="file" accept=".csv">
+                        <span>Importar movimentos (CSV)</span>
+                    </label>
+                </div>
+                <div class="divider"></div>
+                <div class="danger-zone">
+                    <h3>Zona de risco</h3>
+                    <p>Apagar todos os dados do navegador. Esta ação não pode ser desfeita.</p>
+                    <button id="clearAll" class="danger">Apagar tudo</button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    
+
+    <script src="app.js"></script>
+</body>
+</html>
+
