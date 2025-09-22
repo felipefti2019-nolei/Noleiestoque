@@ -1,5 +1,7 @@
 // Simple localStorage-based inventory control for GitHub Pages
 // Data model
+const API_URL = "https://script.google.com/macros/s/AKfycbzTNVixXHqDwjAE0JdKYXoF9ieqjgGj02NkdJnmmuUL1LUXXkbAGCrlmkb93FmIWoX4/exec"; // Apps Script Web App
+const API_TOKEN = ""; // opcional: preencha se usar TOKEN no Apps Script
 const STORAGE_KEYS = {
   products: "inv_products_v1",
   movements: "inv_movements_v1",
@@ -25,6 +27,28 @@ function save(){
   localStorage.setItem(STORAGE_KEYS.products, JSON.stringify(state.products));
   localStorage.setItem(STORAGE_KEYS.movements, JSON.stringify(state.movements));
   localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
+}
+async function remoteGetAll(){
+  try{
+    const res = await fetch(`${API_URL}?all=1`);
+    if(!res.ok) throw new Error('remote get');
+    const json = await res.json();
+    if(json && typeof json === 'object') return json;
+  }catch(err){ console.warn('remoteGetAll error', err); }
+  return null;
+}
+async function remotePost(key, value){
+  try{
+    const body = { key, value };
+    if(API_TOKEN) body.token = API_TOKEN;
+    const res = await fetch(API_URL, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    return res.ok;
+  }catch(err){ console.warn('remotePost error', key, err); return false; }
+}
+function persistAll(){
+  save();
+  remotePost('products', state.products);
+  remotePost('movements', state.movements);
 }
 function load(){
   try{ state.products = JSON.parse(localStorage.getItem(STORAGE_KEYS.products)||"[]"); }catch{ state.products=[] }
@@ -197,7 +221,7 @@ function onSubmitProduct(e){
   const existingIndex = state.products.findIndex(p=>p.id===id);
   if(existingIndex!==-1) return alert('Já existe um produto com este código.');
   state.products.push({ id, name, classe, quantidade, value, createdAt: Date.now() });
-  save();
+  persistAll();
   populateProductSelect();
   renderProductsTable();
   renderMovementsDashboard();
@@ -233,10 +257,10 @@ function onSubmitMovement(e){
     const m = { date: Date.now(), productId, productName: p.name, classe: p.classe, type, quantity, value, obs };
     state.movements.push(m);
   }
-  save();
+  persistAll();
   renderMovementsDashboard();
   renderMovementsTable('movTable2');
-  renderProductsMini();
+  renderProductsTable();
   computeKPIs();
   resetMovementForm();
   const afterStock = computeStock(productId);
@@ -266,7 +290,7 @@ function onClickMovementsTable(e){
   if(btn.hasAttribute('data-del-mov')){
     if(!confirm('Excluir este movimento?')) return;
     state.movements.splice(idx,1);
-    save();
+    persistAll();
     renderMovementsDashboard();
     renderMovementsTable('movTable2');
     renderProductsTable();
@@ -350,7 +374,7 @@ function installCSV(){
       };
       if(idx===-1) state.products.push(prod); else state.products[idx]=prod;
     }
-    save(); populateProductSelect(); renderProductsTable(); renderMovementsDashboard(); computeKPIs();
+    persistAll(); populateProductSelect(); renderProductsTable(); renderMovementsDashboard(); computeKPIs();
     e.target.value='';
   });
   $('#importMovements').addEventListener('change', async (e)=>{
@@ -372,7 +396,7 @@ function installCSV(){
       };
       state.movements.push(m);
     }
-    save(); renderMovementsDashboard(); renderMovementsTable('movTable2'); renderProductsTable(); computeKPIs();
+    persistAll(); renderMovementsDashboard(); renderMovementsTable('movTable2'); renderProductsTable(); computeKPIs();
     e.target.value='';
   });
 }
@@ -412,7 +436,7 @@ function installClearAll(){
 }
 
 // Init
-window.addEventListener('DOMContentLoaded', ()=>{
+window.addEventListener('DOMContentLoaded', async ()=>{
   load();
   applyTheme();
   installTabs();
@@ -430,6 +454,14 @@ window.addEventListener('DOMContentLoaded', ()=>{
   $('#movTable').addEventListener('click', onClickMovementsTable);
   $('#movTable2').addEventListener('click', onClickMovementsTable);
   $('#prodTable').addEventListener('click', onClickProductsDelete);
+
+  // tenta carregar do remoto; se ok, atualiza estado e cache local
+  const remote = await remoteGetAll();
+  if(remote){
+    if(Array.isArray(remote.products)) state.products = remote.products;
+    if(Array.isArray(remote.movements)) state.movements = remote.movements;
+    save();
+  }
 
   populateProductSelect();
   renderProductsTable();
