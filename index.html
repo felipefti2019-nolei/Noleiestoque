@@ -32,7 +32,7 @@
         <button class="tab" data-tab="config" role="tab" aria-selected="false">Configurações</button>
     </nav>
 
-    <main class="container">
+    <main class="container wide-mov">
         <!-- DASHBOARD -->
         <section id="dashboard" class="tab-panel active" role="tabpanel">
             <div class="panel">
@@ -51,7 +51,7 @@
                 </div>
                 <div class="kpis">
                     <div class="kpi">
-                        <div class="kpi-title">Produtos cadastrados</div>
+                        <div class="kpi-title">Produtos ativos (com estoque)</div>
                         <div id="kpiProdutos" class="kpi-value">0</div>
                     </div>
                     <div class="kpi">
@@ -80,6 +80,12 @@
             <div class="panel">
                 <div class="panel-header">
                     <h2>Últimos movimentos</h2>
+                    <div class="panel-actions">
+                        <input id="movDateFrom" type="date" aria-label="Data inicial">
+                        <input id="movDateTo" type="date" aria-label="Data final">
+                        <button id="movDateFilterBtn" class="secondary">Filtrar</button>
+                        <button id="movDateClearBtn" class="ghost">Limpar</button>
+                    </div>
                 </div>
                 <div class="table-wrapper">
                     <table id="movTable">
@@ -91,6 +97,7 @@
                                 <th>Classe</th>
                                 <th>Qtd</th>
                                 <th>Valor (R$)</th>
+                                <th>Destinatário</th>
                             </tr>
                         </thead>
                         <tbody></tbody>
@@ -104,8 +111,11 @@
             <div class="panel">
                 <div class="panel-header">
                     <h2>Cadastrar produto</h2>
+                    <div class="panel-actions">
+                        <button id="newProductBtn" class="primary">Cadastrar novo produto</button>
+                    </div>
                 </div>
-                <form id="productForm" class="form">
+                <form id="productForm" class="form" hidden>
                     <div class="field">
                         <label for="prodId">Código de barras</label>
                         <input id="prodId" name="id" type="text" required placeholder="Somente números" inputmode="numeric" pattern="\d+" title="Apenas números">
@@ -141,6 +151,10 @@
             <div class="panel">
                 <div class="panel-header">
                     <h2>Produtos cadastrados</h2>
+                    <div class="panel-actions">
+                        <input id="searchProdBarcode" type="search" placeholder="Buscar por nome ou código" list="prodNames">
+                        <datalist id="prodNames"></datalist>
+                    </div>
                 </div>
                 <div class="table-wrapper">
                     <table id="prodTable">
@@ -149,6 +163,7 @@
                                 <th>Código</th>
                                 <th>Nome</th>
                                 <th>Classe</th>
+                                <th>Valor (R$)</th>
                                 <th>Estoque</th>
                                 <th>Ações</th>
                             </tr>
@@ -178,7 +193,7 @@
                             </div>
                             <div class="field">
                                 <label for="movValor">Valor de venda (R$)</label>
-                                <input id="movValor" type="number" min="0.01" step="0.01" required>
+                                <input id="movValor" type="text" inputmode="decimal" placeholder="0,00" required>
                             </div>
                         </div>
                         <div class="field">
@@ -210,6 +225,7 @@
                                     <th>Classe</th>
                                     <th>Qtd</th>
                                     <th>Valor (R$)</th>
+                                    <th>Destinatário</th>
                                     <th>Ações</th>
                                 </tr>
                             </thead>
@@ -251,6 +267,128 @@
     </main>
 
     
+
+    <!-- Modals -->
+    <div id="modalBackdrop" class="modal-backdrop" hidden></div>
+
+    <div id="productModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="productModalTitle" hidden>
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="productModalTitle">Editar produto</h3>
+                <button id="closeProductModal" class="ghost" aria-label="Fechar">✕</button>
+            </div>
+            <form id="productEditForm" class="form">
+                <div class="field">
+                    <label for="editProdId">Código de barras</label>
+                    <input id="editProdId" type="text" required inputmode="numeric" pattern="\d+">
+                </div>
+                <div class="field">
+                    <label for="editProdName">Nome</label>
+                    <input id="editProdName" type="text" required>
+                </div>
+                <div class="field">
+                    <label for="editProdClasse">Classe</label>
+                    <select id="editProdClasse" required>
+                        <option value="Outros">Outros</option>
+                        <option value="Tintas impressora">Tintas impressora</option>
+                    </select>
+                </div>
+                <div class="field-inline">
+                    <div class="field">
+                        <label for="editProdQtd">Quantidade</label>
+                        <input id="editProdQtd" type="text" inputmode="numeric" pattern="\d+" required>
+                    </div>
+                    <div class="field">
+                        <label for="editProdValor">Valor de entrada (R$)</label>
+                        <input id="editProdValor" type="text" inputmode="decimal" required>
+                    </div>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="primary">Salvar</button>
+                    <button type="button" id="cancelProductModal" class="ghost">Cancelar</button>
+                </div>
+                <input type="hidden" id="editProductIndex" value="">
+            </form>
+        </div>
+    </div>
+
+    <div id="movementModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="movementModalTitle" hidden>
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="movementModalTitle">Editar movimento</h3>
+                <button id="closeMovementModal" class="ghost" aria-label="Fechar">✕</button>
+            </div>
+            <form id="movementEditForm" class="form">
+                <div class="field">
+                    <label for="editMovProd">Produto</label>
+                    <select id="editMovProd" required></select>
+                </div>
+                <div class="field-inline">
+                    <div class="field">
+                        <label for="editMovQtd">Quantidade</label>
+                        <input id="editMovQtd" type="number" min="1" step="1" required>
+                    </div>
+                    <div class="field">
+                        <label for="editMovValor">Valor de venda (R$)</label>
+                        <input id="editMovValor" type="text" inputmode="decimal" placeholder="0,00" required>
+                    </div>
+                </div>
+                <div class="field">
+                    <label for="editMovDest">Destinatário</label>
+                    <select id="editMovDest" required>
+                        <option value="Laboratorios lamic LTDA">LABORATORIOS LAMIC LTDA</option>
+                        <option value="NOLEI CREATIVE">NOLEI CREATIVE</option>
+                    </select>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="primary">Salvar</button>
+                    <button type="button" id="cancelMovementModal" class="ghost">Cancelar</button>
+                </div>
+                <input type="hidden" id="editMovementIndex" value="">
+            </form>
+        </div>
+    </div>
+
+    <!-- Create Product Modal -->
+    <div id="productCreateModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="productCreateModalTitle" hidden>
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="productCreateModalTitle">Cadastrar novo produto</h3>
+                <button id="closeProductCreateModal" class="ghost" aria-label="Fechar">✕</button>
+            </div>
+            <form id="productCreateForm" class="form">
+                <div class="field">
+                    <label for="newProdId">Código de barras</label>
+                    <input id="newProdId" type="text" required inputmode="numeric" pattern="\d+">
+                </div>
+                <div class="field">
+                    <label for="newProdName">Nome</label>
+                    <input id="newProdName" type="text" required>
+                </div>
+                <div class="field">
+                    <label for="newProdClasse">Classe</label>
+                    <select id="newProdClasse" required>
+                        <option value="Outros">Outros</option>
+                        <option value="Tintas impressora">Tintas impressora</option>
+                    </select>
+                </div>
+                <div class="field-inline">
+                    <div class="field">
+                        <label for="newProdQtd">Quantidade</label>
+                        <input id="newProdQtd" type="text" inputmode="numeric" pattern="\d+" required>
+                    </div>
+                    <div class="field">
+                        <label for="newProdValor">Valor de entrada (R$)</label>
+                        <input id="newProdValor" type="text" inputmode="decimal" placeholder="0,00" required>
+                    </div>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="primary">Cadastrar</button>
+                    <button type="button" id="cancelProductCreateModal" class="ghost">Cancelar</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <script src="app.js"></script>
 </body>

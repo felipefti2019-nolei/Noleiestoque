@@ -22,6 +22,25 @@ const $ = (sel, root=document) => root.querySelector(sel);
 const $$ = (sel, root=document) => Array.from(root.querySelectorAll(sel));
 const fmtBRL = (v) => (v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const fmtDate = (ts) => new Date(ts).toLocaleString('pt-BR');
+const fmtDateOnly = (ts)=>{
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth()+1).padStart(2,'0');
+  const day = String(d.getDate()).padStart(2,'0');
+  return `${day}/${m}/${y}`;
+};
+const fmtMoneyMaskFromNumber = (num)=>{
+  const n = Number(num)||0;
+  return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
+const parseMoney = (str)=>{
+  const cleaned = String(str||'')
+    .replace(/[^\d,\.]/g,'')   // keep digits, comma, dot
+    .replace(/\./g,'')           // remove thousand separators
+    .replace(',', '.');           // decimal comma -> dot
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : NaN;
+};
 
 function save(){
   localStorage.setItem(STORAGE_KEYS.products, JSON.stringify(state.products));
@@ -113,9 +132,10 @@ function startOfPeriod(ts, period){
 }
 
 function computeKPIs(){
-  const totalProdutos = state.products.length;
+  const estoqueAtivos = state.products.filter(p=> computeStock(p.id) > 0);
+  const totalProdutosAtivos = estoqueAtivos.length;
   const estoque = state.products.reduce((sum,p)=> sum + computeStock(p.id), 0);
-  $('#kpiProdutos').textContent = String(totalProdutos);
+  $('#kpiProdutos').textContent = String(totalProdutosAtivos);
   $('#kpiEstoque').textContent = String(estoque);
 
   const period = $('#periodSelect')?.value || 'mes';
@@ -146,17 +166,30 @@ function renderProductsTable(){
   const tbody = document.querySelector('#prodTable tbody');
   if(!tbody) return;
   tbody.innerHTML = '';
-  const rows = state.products.slice().sort((a,b)=> (b.createdAt||0)-(a.createdAt||0));
+  const termRaw = (document.getElementById('searchProdBarcode')?.value||'').trim();
+  const rowsAll = state.products.slice().sort((a,b)=> (b.createdAt||0)-(a.createdAt||0));
+  const rows = rowsAll.filter(p=>{
+    if(!termRaw) return true;
+    // filtro por nome exato (via datalist) ou por substring em código
+    const nameMatch = p.name && p.name.toLowerCase() === termRaw.toLowerCase();
+    const codeMatch = String(p.id||'').includes(termRaw);
+    return nameMatch || codeMatch;
+  });
   for(const p of rows){
     const tr = document.createElement('tr');
     const stock = computeStock(p.id);
     const canDelete = stock===0;
+    if(stock<=0){ tr.classList.add('out-of-stock'); }
     tr.innerHTML = `
-      <td>${p.id}</td>
+      <td class="code-cell" title="${p.id}">${p.id}</td>
       <td>${p.name}</td>
       <td>${p.classe||''}</td>
-      <td><span class="badge ${stock>0?'success':stock===0?'warn':'danger'}">${stock}</span></td>
-      <td>${canDelete?`<button class="danger" data-del-prod="${p.id}">Remover</button>`:'—'}</td>`;
+      <td>${fmtBRL(p.value)}</td>
+      <td><span class="badge ${stock>0?'success':'danger'}">${stock}</span></td>
+      <td>
+        <button class="secondary" data-edit-prod="${p.id}">Editar</button>
+        ${canDelete?`<button class="danger" data-del-prod="${p.id}">Remover</button>`:'—'}
+      </td>`;
     tbody.appendChild(tr);
   }
 }
@@ -170,12 +203,13 @@ function renderMovementsTable(targetTableId='movTable2'){
   for(const r of rows){
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td>${fmtDate(r.date)}</td>
+      <td>${fmtDateOnly(r.date)}</td>
       <td>${r.productName}</td>
-      <td>${r.productId}</td>
+      <td class="code-cell" title="${r.productId}">${r.productId}</td>
       <td>${r.classe||''}</td>
       <td>${r.quantity}</td>
       <td>${fmtBRL(r.value)}</td>
+      <td>${r.obs||''}</td>
       <td>
         <button class="secondary" data-edit-mov="${r.index}">Editar</button>
         <button class="danger" data-del-mov="${r.index}">Excluir</button>
@@ -188,16 +222,31 @@ function renderMovementsDashboard(){
   const tbody = document.querySelector('#movTable tbody');
   if(!tbody) return;
   tbody.innerHTML = '';
-  const rows = state.movements.slice().sort((a,b)=> b.date-a.date).slice(0,8);
+  const fromEl = document.getElementById('movDateFrom');
+  const toEl = document.getElementById('movDateTo');
+  let fromTs = 0, toTs = Infinity;
+  if(fromEl && fromEl.value){
+    const d = new Date(fromEl.value + 'T00:00:00');
+    fromTs = d.getTime();
+  }
+  if(toEl && toEl.value){
+    const d = new Date(toEl.value + 'T23:59:59');
+    toTs = d.getTime();
+  }
+  const rows = state.movements
+    .filter(m=> m.date>=fromTs && m.date<=toTs)
+    .sort((a,b)=> b.date-a.date)
+    .slice(0,50);
   for(const r of rows){
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td>${fmtDate(r.date)}</td>
+      <td>${fmtDateOnly(r.date)}</td>
       <td>${r.productName}</td>
-      <td>${r.productId}</td>
+      <td class="code-cell" title="${r.productId}">${r.productId}</td>
       <td>${r.classe||''}</td>
       <td>${r.quantity}</td>
-      <td>${fmtBRL(r.value)}</td>`;
+      <td>${fmtBRL(r.value)}</td>
+      <td>${r.obs||''}</td>`;
     tbody.appendChild(tr);
   }
 }
@@ -227,6 +276,19 @@ function populateProductSelect(){
   }
 }
 
+function populateProductNameDatalist(){
+  const dl = document.getElementById('prodNames');
+  if(!dl) return;
+  dl.innerHTML='';
+  const seen = new Set();
+  for(const p of state.products){
+    const name = (p.name||'').trim();
+    if(!name || seen.has(name)) continue;
+    const opt = document.createElement('option');
+    opt.value = name; dl.appendChild(opt); seen.add(name);
+  }
+}
+
 function onSubmitProduct(e){
   e.preventDefault();
   const id = $('#prodId').value.replace(/\D+/g,'').trim();
@@ -237,14 +299,28 @@ function onSubmitProduct(e){
   const quantidadeStr = $('#prodQtd').value.replace(/\D+/g,'');
   $('#prodQtd').value = quantidadeStr;
   const quantidade = Number(quantidadeStr);
-  const valorStr = $('#prodValor').value.replace(/[^\d,\.]/g,'').replace(',', '.');
-  $('#prodValor').value = valorStr;
-  const value = Number(valorStr);
+  const value = parseMoney($('#prodValor').value);
 
   if(!id || !name) return alert('Preencha ID e Nome.');
   if(!Number.isInteger(quantidade) || quantidade<1) return alert('Quantidade deve ser inteiro >= 1.');
-  if(Number.isNaN(value) || value<=0) return alert('Valor de entrada deve ser > 0. Formatos aceitos: 10,00 ou 10.00');
+  if(Number.isNaN(value) || value<=0) return alert('Valor de entrada deve ser > 0.');
 
+  const editingIndexStr = $('#editingProductIndex').value;
+  if(editingIndexStr !== ''){
+    const idx = Number(editingIndexStr);
+    if(idx>=0 && state.products[idx]){
+      const existsIdx = state.products.findIndex(p=>p.id===id && state.products.indexOf(p)!==idx);
+      if(existsIdx!==-1) return alert('Já existe um produto com este código.');
+      state.products[idx] = { ...state.products[idx], id, name, classe, quantidade, value };
+      persistAll();
+      populateProductSelect();
+      renderProductsTable();
+      renderMovementsDashboard();
+      computeKPIs();
+      resetProductForm();
+      return;
+    }
+  }
   const existingIndex = state.products.findIndex(p=>p.id===id);
   if(existingIndex!==-1) return alert('Já existe um produto com este código.');
   state.products.push({ id, name, classe, quantidade, value, createdAt: Date.now() });
@@ -267,9 +343,7 @@ function onSubmitMovement(e){
   const quantityStr = $('#movQtd').value.replace(/\D+/g,'');
   $('#movQtd').value = quantityStr;
   const quantity = Number(quantityStr);
-  const movValorStr = $('#movValor').value.replace(/[^\d,\.]/g,'').replace(',', '.');
-  $('#movValor').value = movValorStr;
-  const value = Number(movValorStr);
+  const value = parseMoney($('#movValor').value);
   const obs = ($('#movDest')?.value || '').trim();
   if(!Number.isInteger(quantity) || quantity<1) return alert('Quantidade deve ser inteiro >= 1.');
   if(Number.isNaN(value) || value<=0) return alert('Valor de venda deve ser > 0.');
@@ -309,14 +383,20 @@ function onClickMovementsTable(e){
   if(btn.hasAttribute('data-edit-mov')){
     const m = state.movements[idx];
     if(!m) return;
-    $('#movProd').value = m.productId;
-    $('#movTipo').value = m.type;
-    $('#movQtd').value = String(m.quantity);
-    $('#movValor').value = String(m.value);
-    $('#movObs').value = m.obs||'';
-    $('#editingMovIndex').value = String(idx);
-    $('#saveMovBtn').textContent = 'Salvar alterações';
-    document.querySelector('[data-tab="movimentos"]').click();
+    // preencher selects
+    const sel = document.getElementById('editMovProd');
+    sel.innerHTML='';
+    for(const p of state.products){
+      const opt = document.createElement('option');
+      opt.value = p.id; opt.textContent = `${p.name} (${p.id})`;
+      sel.appendChild(opt);
+    }
+    document.getElementById('editMovProd').value = m.productId;
+    document.getElementById('editMovQtd').value = String(m.quantity);
+    document.getElementById('editMovValor').value = fmtMoneyMaskFromNumber(m.value||0);
+    document.getElementById('editMovDest').value = m.obs||'';
+    document.getElementById('editMovementIndex').value = String(idx);
+    openModal('movementModal');
   }
   if(btn.hasAttribute('data-del-mov')){
     if(!confirm('Excluir este movimento?')) return;
@@ -329,11 +409,58 @@ function onClickMovementsTable(e){
   }
 }
 
+function onClickProducts(e){
+  const btn = e.target.closest('button');
+  if(!btn) return;
+  if(btn.hasAttribute('data-edit-prod')){
+    const id = btn.getAttribute('data-edit-prod');
+    const p = state.products.find(x=>x.id===id);
+    if(!p) return;
+    document.getElementById('editProdId').value = p.id;
+    document.getElementById('editProdName').value = p.name;
+    document.getElementById('editProdClasse').value = p.classe||'';
+    document.getElementById('editProdQtd').value = String(p.quantidade||'');
+    document.getElementById('editProdValor').value = fmtMoneyMaskFromNumber(p.value||0);
+    document.getElementById('editProductIndex').value = String(state.products.findIndex(x=>x.id===id));
+    openModal('productModal');
+    return;
+  }
+  if(btn.hasAttribute('data-del-prod')){
+    const id = btn.getAttribute('data-del-prod');
+    const stock = computeStock(id);
+    if(stock!==0){
+      return alert('Só é possível remover quando o estoque está esgotado.');
+    }
+    if(!confirm('Remover produto do estoque? Esta ação também removerá os movimentos deste produto.')) return;
+    const idx = state.products.findIndex(p=>p.id===id);
+    if(idx!==-1){
+      state.products.splice(idx,1);
+      // remove movimentos relacionados
+      state.movements = state.movements.filter(m=> m.productId !== id);
+      persistAll();
+      populateProductSelect();
+      populateProductNameDatalist();
+      renderProductsTable();
+      renderMovementsDashboard();
+      renderMovementsTable('movTable2');
+      computeKPIs();
+    }
+    return;
+  }
+}
+
 // Sorting state
 function installSorting(){}
 
 // Search
-function installSearch(){}
+function installSearch(){
+  const input = document.getElementById('searchProdBarcode');
+  if(input){
+    input.addEventListener('input', ()=>{
+      renderProductsTable();
+    });
+  }
+}
 
 // CSV
 function toCSV(rows, headers){
@@ -434,6 +561,12 @@ function installCSV(){
 
 // Tabs
 function installTabs(){
+  const updateContainerWidthForTab = (tab)=>{
+    const container = document.querySelector('.container');
+    if(!container) return;
+    if(tab === 'movimentos') container.classList.add('wide-mov');
+    else container.classList.remove('wide-mov');
+  };
   $$('.tab').forEach(btn=>{
     btn.addEventListener('click', ()=>{
       $$('.tab').forEach(b=> b.classList.remove('active'));
@@ -441,8 +574,12 @@ function installTabs(){
       const tab = btn.getAttribute('data-tab');
       $$('.tab-panel').forEach(p=> p.classList.remove('active'));
       document.getElementById(tab).classList.add('active');
+      updateContainerWidthForTab(tab);
     });
   });
+  // set initial state
+  const current = document.querySelector('.tab.active')?.getAttribute('data-tab') || 'dashboard';
+  updateContainerWidthForTab(current);
 }
 
 function installThemeToggle(){
@@ -467,40 +604,41 @@ function installInputGuards(){
       if(v !== e.target.value) e.target.value = v;
     });
   };
-  const allowDecimal = (el)=>{
+  const autoMoney = (el)=>{
     if(!el) return;
-    el.addEventListener('keydown', (e)=>{
-      const allowed = ['Backspace','Delete','ArrowLeft','ArrowRight','Tab','Home','End'];
-      if(e.ctrlKey||e.metaKey) return;
-      if(allowed.includes(e.key)) return;
-      if(/^[0-9]$/.test(e.key)) return;
-      if(e.key === ',' || e.key === '.'){
-        // bloqueia segundo separador
-        const val = e.target.value;
-        if(val.includes(',') || val.includes('.')) e.preventDefault();
-        return;
-      }
-      e.preventDefault();
-    });
+    const format = (digits)=>{
+      digits = digits.replace(/\D/g,'');
+      if(digits.length===0) return '';
+      if(digits.length===1) return '0,0'+digits;
+      if(digits.length===2) return '0,'+digits;
+      const int = digits.slice(0,-2);
+      const dec = digits.slice(-2);
+      return Number(int).toLocaleString('pt-BR') + ',' + dec;
+    };
     el.addEventListener('input', (e)=>{
-      let v = e.target.value.replace(/[^0-9.,]/g,'');
-      const firstSep = v.search(/[.,]/);
-      if(firstSep !== -1){
-        const intPart = v.slice(0, firstSep).replace(/\D/g,'');
-        const decPart = v.slice(firstSep+1).replace(/\D/g,'');
-        v = intPart + ',' + decPart;
-      } else {
-        v = v.replace(/\D/g,'');
-      }
-      if(v !== e.target.value) e.target.value = v;
+      const digits = e.target.value.replace(/\D/g,'');
+      e.target.value = format(digits);
+    });
+    el.addEventListener('blur', (e)=>{
+      if(!e.target.value) return;
+      const digits = e.target.value.replace(/\D/g,'');
+      e.target.value = format(digits);
     });
   };
 
+  // create modal inputs
+  allowDigitsOnly(document.getElementById('newProdId'));
+  allowDigitsOnly(document.getElementById('newProdQtd'));
+  autoMoney(document.getElementById('newProdValor'));
+
+  // existing inputs
   allowDigitsOnly(document.getElementById('prodId'));
   allowDigitsOnly(document.getElementById('prodQtd'));
   allowDigitsOnly(document.getElementById('movQtd'));
-  allowDecimal(document.getElementById('prodValor'));
-  allowDecimal(document.getElementById('movValor'));
+  autoMoney(document.getElementById('prodValor'));
+  autoMoney(document.getElementById('movValor'));
+  autoMoney(document.getElementById('editMovValor'));
+  autoMoney(document.getElementById('editProdValor'));
 }
 
 function installClearAll(){
@@ -516,6 +654,119 @@ function installClearAll(){
   });
 }
 
+function installDateFilters(){
+  const btn = document.getElementById('movDateFilterBtn');
+  const clear = document.getElementById('movDateClearBtn');
+  if(btn){ btn.addEventListener('click', renderMovementsDashboard); }
+  if(clear){
+    clear.addEventListener('click', ()=>{
+      const fromEl = document.getElementById('movDateFrom');
+      const toEl = document.getElementById('movDateTo');
+      if(fromEl) fromEl.value='';
+      if(toEl) toEl.value='';
+      renderMovementsDashboard();
+    });
+  }
+}
+
+function openModal(id){
+  document.getElementById('modalBackdrop').hidden = false;
+  document.getElementById(id).hidden = false;
+}
+function closeModal(id){
+  document.getElementById('modalBackdrop').hidden = true;
+  document.getElementById(id).hidden = true;
+}
+
+function installModals(){
+  // product edit modal
+  document.getElementById('closeProductModal')?.addEventListener('click', ()=> closeModal('productModal'));
+  document.getElementById('cancelProductModal')?.addEventListener('click', ()=> closeModal('productModal'));
+  // product create modal
+  document.getElementById('newProductBtn')?.addEventListener('click', ()=>{
+    document.getElementById('productCreateForm').reset();
+    openModal('productCreateModal');
+    setTimeout(()=>{
+      document.getElementById('newProdId')?.focus();
+    },0);
+  });
+  document.getElementById('closeProductCreateModal')?.addEventListener('click', ()=> closeModal('productCreateModal'));
+  document.getElementById('cancelProductCreateModal')?.addEventListener('click', ()=> closeModal('productCreateModal'));
+
+  document.getElementById('modalBackdrop')?.addEventListener('click', ()=>{
+    if(!document.getElementById('productModal').hidden){ closeModal('productModal'); }
+    if(!document.getElementById('movementModal').hidden){ closeModal('movementModal'); }
+    if(!document.getElementById('productCreateModal').hidden){ closeModal('productCreateModal'); }
+  });
+
+  document.getElementById('productEditForm')?.addEventListener('submit', (e)=>{
+    e.preventDefault();
+    const idx = Number(document.getElementById('editProductIndex').value||'-1');
+    if(idx<0 || !state.products[idx]) return closeModal('productModal');
+    const id = document.getElementById('editProdId').value.replace(/\D+/g,'').trim();
+    const name = document.getElementById('editProdName').value.trim();
+    const classe = document.getElementById('editProdClasse').value.trim();
+    const qtd = Number((document.getElementById('editProdQtd').value||'').replace(/\D+/g,''));
+    const valor = parseMoney(document.getElementById('editProdValor').value);
+    if(!id || !name) return alert('Preencha ID e Nome.');
+    if(!Number.isInteger(qtd) || qtd<1) return alert('Quantidade deve ser inteiro >= 1.');
+    if(Number.isNaN(valor) || valor<=0) return alert('Valor de entrada deve ser > 0.');
+    const existsIdx = state.products.findIndex(p=>p.id===id && state.products.indexOf(p)!==idx);
+    if(existsIdx!==-1) return alert('Já existe um produto com este código.');
+    state.products[idx] = { ...state.products[idx], id, name, classe, quantidade: qtd, value: valor };
+    persistAll(); populateProductSelect(); renderProductsTable(); renderMovementsDashboard(); computeKPIs(); populateProductNameDatalist();
+    closeModal('productModal');
+  });
+
+  document.getElementById('productCreateForm')?.addEventListener('submit', (e)=>{
+    e.preventDefault();
+    const id = document.getElementById('newProdId').value.replace(/\D+/g,'').trim();
+    const name = document.getElementById('newProdName').value.trim();
+    const classe = document.getElementById('newProdClasse').value.trim();
+    const quantidade = Number(String(document.getElementById('newProdQtd').value||'').replace(/\D/g,''));
+    const value = parseMoney(document.getElementById('newProdValor').value);
+    if(!/^\d+$/.test(id)) return alert('Código de barras: use apenas números.');
+    if(!name) return alert('Informe o nome.');
+    if(!Number.isInteger(quantidade) || quantidade<1) return alert('Quantidade deve ser inteiro >= 1.');
+    if(!(value>0)) return alert('Valor inválido.');
+    if(state.products.find(p=>p.id===id)) return alert('Já existe um produto com este código.');
+    state.products.push({ id, name, classe, quantidade, value, createdAt: Date.now() });
+    persistAll();
+    populateProductSelect();
+    populateProductNameDatalist();
+    renderProductsTable();
+    renderMovementsDashboard();
+    computeKPIs();
+    closeModal('productCreateModal');
+  });
+
+  // movement modal remains the same ...
+  document.getElementById('closeMovementModal')?.addEventListener('click', ()=> closeModal('movementModal'));
+  document.getElementById('cancelMovementModal')?.addEventListener('click', ()=> closeModal('movementModal'));
+  document.getElementById('movementEditForm')?.addEventListener('submit', (e)=>{
+    e.preventDefault();
+    const idx = Number(document.getElementById('editMovementIndex').value||'-1');
+    if(idx<0 || !state.movements[idx]) return closeModal('movementModal');
+    const productId = document.getElementById('editMovProd').value;
+    const p = state.products.find(x=>x.id===productId);
+    if(!p) return alert('Selecione um produto.');
+    const quantity = Number(document.getElementById('editMovQtd').value);
+    const value = parseMoney(document.getElementById('editMovValor').value);
+    const obs = document.getElementById('editMovDest').value;
+    if(!Number.isInteger(quantity) || quantity<1) return alert('Quantidade inválida.');
+    if(!(value>0)) return alert('Valor inválido.');
+    const currentStock = computeStock(productId);
+    const old = state.movements[idx];
+    const delta = quantity - old.quantity;
+    if(delta>0 && currentStock < delta){
+      return alert(`Quantidade solicitada maior que estoque disponível. Disponível: ${currentStock}.`);
+    }
+    state.movements[idx] = { ...old, productId, productName:p.name, classe:p.classe, quantity, value, obs };
+    persistAll(); renderMovementsDashboard(); renderMovementsTable('movTable2'); renderProductsTable(); computeKPIs();
+    closeModal('movementModal');
+  });
+}
+
 // Init
 window.addEventListener('DOMContentLoaded', async ()=>{
   load();
@@ -527,6 +778,8 @@ window.addEventListener('DOMContentLoaded', async ()=>{
   installCSV();
   installClearAll();
   installInputGuards();
+  installDateFilters();
+  installModals();
 
   // Forms
   $('#productForm').addEventListener('submit', onSubmitProduct);
@@ -535,7 +788,7 @@ window.addEventListener('DOMContentLoaded', async ()=>{
   $('#movForm').addEventListener('submit', onSubmitMovement);
   $('#movTable').addEventListener('click', onClickMovementsTable);
   $('#movTable2').addEventListener('click', onClickMovementsTable);
-  $('#prodTable').addEventListener('click', onClickProductsDelete);
+  $('#prodTable').addEventListener('click', onClickProducts);
 
   // tenta carregar do remoto; se ok, atualiza estado e cache local
   const remote = await remoteGetAll();
@@ -561,6 +814,7 @@ window.addEventListener('DOMContentLoaded', async ()=>{
   computeKPIs();
 
   $('#periodSelect')?.addEventListener('change', computeKPIs);
+  populateProductNameDatalist();
 });
 
 function onClickProductsDelete(e){
@@ -571,14 +825,17 @@ function onClickProductsDelete(e){
   if(stock!==0){
     return alert('Só é possível remover quando o estoque está esgotado.');
   }
-  if(!confirm('Remover produto do estoque? Esta ação não apaga históricos.')) return;
+  if(!confirm('Remover produto do estoque? Esta ação também removerá os movimentos deste produto.')) return;
   const idx = state.products.findIndex(p=>p.id===id);
   if(idx!==-1){
     state.products.splice(idx,1);
-    save();
+    state.movements = state.movements.filter(m=> m.productId !== id);
+    persistAll();
     populateProductSelect();
+    populateProductNameDatalist();
     renderProductsTable();
     renderMovementsDashboard();
+    renderMovementsTable('movTable2');
     computeKPIs();
   }
 }
